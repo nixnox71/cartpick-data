@@ -197,6 +197,27 @@ export function matchesCandidate(name, candidate) {
   return (candidate.mustContain || []).every((token) => flat.includes(compact(token)));
 }
 
+const MIXED_WORDS = ['모듬', '모음', '골라담기', '혼합', '랜덤'];
+const N_KINDS = /\d\s*종/;
+const SIZE_TOKEN = /\d+(?:[.,]\d+)?\s*(?:kg|g|ml|㎖|L|개|입|매|구|팩|봉|곽)/i;
+
+/**
+ * 여러 품목을 `+`로 묶은 혼합·모듬·골라담기 세트인지 — 앱(OnlinePrice.isMixedSet)과 같은 잣대.
+ * 예: `농심 신라면컵6개 + 튀김우동컵6개 + 새우탕컵6개 + 오징어짬뽕컵6개`
+ */
+export function isMixedSet(name) {
+  const n = text(name);
+  if (!n) return false;
+  if (MIXED_WORDS.some((w) => n.includes(w))) return true;
+  if (N_KINDS.test(n)) return true;
+  if (!n.includes('+')) return false;
+  const parts = n.split('+').map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) return false;
+  // `+`로 이어진 조각 중 용량·수량 표기가 붙은 조각이 둘 이상이면 서로 다른 품목을 묶은 세트다.
+  const withSize = parts.filter((p) => SIZE_TOKEN.test(p)).length;
+  return withSize >= 2;
+}
+
 // ---------------------------------------------------------------------------
 // HTTP
 // ---------------------------------------------------------------------------
@@ -392,7 +413,7 @@ async function searchCoupang(candidate, config) {
         url: text(p.productUrl),
         isRocket: Boolean(p.isRocket),
       }))
-      .filter((p) => p.price > 0 && matchesCandidate(p.name, candidate))
+      .filter((p) => p.price > 0 && matchesCandidate(p.name, candidate) && !isMixedSet(p.name))
       .sort((a, b) => a.price - b.price);
     const best = matched[0];
     if (!best) return null;
@@ -427,7 +448,7 @@ async function findCatalogBySearch(candidate) {
   const res = await fetchText(`${ENURI_HOST}/search.jsp?keyword=${encodeURIComponent(candidate.keyword)}`);
   if (res.status < 200 || res.status >= 300) return null;
   const list = parseSearch(res.body)
-    .filter((it) => it.sku && matchesCandidate(it.name, candidate))
+    .filter((it) => it.sku && matchesCandidate(it.name, candidate) && !isMixedSet(it.name))
     .sort((a, b) => similarity(candidate.keyword, b.name) - similarity(candidate.keyword, a.name))
     .slice(0, 3);
   for (const found of list) {
